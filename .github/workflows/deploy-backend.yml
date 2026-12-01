@@ -1,0 +1,60 @@
+name: Deploy Backend to HF Space
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/backend/**'
+      - '.github/workflows/deploy-backend.yml'
+  workflow_dispatch:  # Allow manual trigger
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: true
+
+jobs:
+  deploy-space:
+    name: Deploy to HuggingFace Space
+    runs-on: ubuntu-latest
+    env:
+      HF_SPACE_REPO: prakhyatc/visionscale-backend
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify HF_TOKEN is set
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "Error: HF_TOKEN secret is not set"
+            exit 1
+          fi
+          echo "HF_TOKEN is configured"
+
+      - name: Clone HF Space repo
+        run: |
+          git clone --depth 1 https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE_REPO} hf-space
+          cd hf-space
+          # Remove all files except .git
+          find . -maxdepth 1 ! -name '.git' ! -name '.' -exec rm -rf {} +
+
+      - name: Copy backend files (excluding model weights)
+        run: |
+          # Copy all backend files except .pt model files
+          rsync -av --exclude='*.pt' --exclude='__pycache__' --exclude='.pytest_cache' \
+            apps/backend/ hf-space/
+
+      - name: Configure git and commit
+        run: |
+          cd hf-space
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --staged --quiet && echo "No changes to deploy" && exit 0
+          git commit -m "Deploy from GitHub Actions - $(date -u +'%Y-%m-%d %H:%M:%S UTC')"
+
+      - name: Push to HuggingFace Space
+        run: |
+          cd hf-space
+          git push origin main
